@@ -41,6 +41,14 @@ async function signingKey(path: string): Promise<JsonWebKey> {
     return JSON.parse(await readFile(path, "utf8"));
 }
 
+function parseVersion(value: string): number {
+    const version = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(version) || version <= 0) {
+        throw new Error("Use a positive integer Phoenix Android build number.");
+    }
+    return version;
+}
+
 function defaultKeyPath(): string {
     const state = process.env.XDG_STATE_HOME ?? join(homedir(), ".local/state");
     const keyFile = "cli-signing-key.json";
@@ -60,6 +68,7 @@ async function main() {
             density: { type: "string", default: "xxhdpi" },
             language: { type: "string", default: "en" },
             package: { type: "string", default: defaultPackage },
+            version: { type: "string" },
             input: { type: "string" },
             output: { type: "string" },
             force: { type: "boolean", short: "f", default: false },
@@ -74,6 +83,7 @@ async function main() {
 --density hdpi|xxhdpi
 --language en|de
 --package ID       Android application ID (default: ${defaultPackage})
+--version BUILD    Phoenix Android build to download (default: the latest alpha)
 --input DIRECTORY  Read base.apk and the selected config.*.apk files locally
 --output FILE      Destination APK (defaults to the package name plus .apk)
 --force, -f        Overwrite an existing APK
@@ -92,8 +102,7 @@ async function main() {
         const directory = values.input;
         files = await Promise.all(splits.map(split => openAsBlob(join(directory, split + ".apk"))));
     } else {
-        progress.message("Looking up the latest Phoenix Android build…");
-        const version = await latestAlpha();
+        const version = values.version === undefined ? await latestAlpha() : parseVersion(values.version);
         progress.message("Downloading APKs…");
         files = await downloadSplits(splits, split => downloadSplit(version, split), progress.update);
     }

@@ -58,3 +58,14 @@ Run the following command. Adjust the architecture, density, package name, and o
 node scripts/patchAndroid.ts --architecture arm64_v8a --density xxhdpi --language en --package com.discord.phoenix --output phoenix.apk
 ```
 
+Pass `--version <build>` to patch a specific Phoenix Android build instead of the latest alpha.
+
+### Automated Android builds
+
+`.github/workflows/android.yml` checks the Discord alpha tracker every hour and, when a build has no release yet, patches it for ARM64/xxhdpi/English and publishes it as a GitHub release tagged `v<build>`.
+
+1. Fork the repository and enable Actions on the fork.
+2. That is it. Each new alpha becomes a release with `discord-phoenix-<build>-arm64-v8a.apk` attached.
+
+Add the fork to [Obtainium](https://github.com/ImranR98/Obtainium) with the GitHub source, `\.apk$` as the filter, and prereleases disabled. CI reuses `src/web/workers/browser-signing-key.json`, so its APKs share the website build's signature and update each other in place.
+

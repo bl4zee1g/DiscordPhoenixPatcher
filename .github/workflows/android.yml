@@ -1,0 +1,68 @@
+name: Android
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Resolve the latest alpha build
+        id: latest
+        run: |
+          set -euo pipefail
+          version=$(curl -fsS --retry 3 https://tracker.vendetta.rocks/tracker/index | jq -r '.latest.alpha')
+          if ! [[ "$version" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Unexpected tracker version: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --tags origin "refs/tags/v$version" | grep -q .; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is already released."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Patch the APK
+        if: steps.latest.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          node scripts/patchAndroid.ts \
+            --version "${{ steps.latest.outputs.version }}" \
+            --architecture arm64_v8a \
+            --density xxhdpi \
+            --language en \
+            --package com.discord.phoenix \
+            --key src/web/workers/browser-signing-key.json \
+            --output "discord-phoenix-${{ steps.latest.outputs.version }}-arm64-v8a.apk"
+
+      - name: Publish the release
+        if: steps.latest.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.latest.outputs.version }}"
+          gh release create "v$version" \
+            "discord-phoenix-$version-arm64-v8a.apk" \
+            --title "Discord Phoenix $version" \
+            --notes "Patched Discord Phoenix alpha build $version (ARM64, xxhdpi, English)."
