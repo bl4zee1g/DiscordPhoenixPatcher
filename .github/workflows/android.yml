@@ -51,7 +51,7 @@ jobs:
             --architecture arm64_v8a \
             --density xxhdpi \
             --language en \
-            --package com.discord.phoenix \
+            --package com.discord \
             --key src/web/workers/browser-signing-key.json \
             --output "discord-phoenix-${{ steps.latest.outputs.version }}-arm64-v8a.apk"
 

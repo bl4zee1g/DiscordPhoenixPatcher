@@ -67,5 +67,7 @@ Pass `--version <build>` to patch a specific Phoenix Android build instead of th
 1. Fork the repository and enable Actions on the fork.
 2. That is it. Each new alpha becomes a release with `discord-phoenix-<build>-arm64-v8a.apk` attached.
 
+CI builds use the stock `com.discord` package name, so the APK replaces official Discord instead of installing alongside it. Because it is signed with this project's key, uninstall official Discord first; Play Store updates for it will no longer apply.
+
 Add the fork to [Obtainium](https://github.com/ImranR98/Obtainium) with the GitHub source, `\.apk$` as the filter, and prereleases disabled. CI reuses `src/web/workers/browser-signing-key.json`, so its APKs share the website build's signature and update each other in place.
 
