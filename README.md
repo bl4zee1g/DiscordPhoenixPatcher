@@ -10,6 +10,6 @@ I forked the repository and added a Github runner that checks Discord every hour
 
 [<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/refs/heads/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" width="160">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/bl4zee1g/DiscordPhoenixPatcher)
 
-The Linux build is the extracted app directory inside the tarball; run `DiscordDevelopment` from it.
+The Linux build is the extracted app directory inside the tarball; run `DiscordDevelopment` from it. A Debian package is also attached; install it with `sudo apt install ./discord-phoenix_<version>_amd64.deb`.
 
 Please do check out the [original repository](https://github.com/Vendicated/DiscordPhoenixPatcher) to see how exactly the patching and stuff works. This fork really only adds the github actions bot for releases.

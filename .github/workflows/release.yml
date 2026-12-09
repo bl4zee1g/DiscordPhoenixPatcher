@@ -109,6 +109,10 @@ jobs:
             --sha256 "${{ steps.versions.outputs.linux_sha256 }}" \
             --output "discord-phoenix-$version-linux-x64"
           tar -czf "assets/discord-phoenix-$version-linux-x64.tar.gz" "discord-phoenix-$version-linux-x64"
+          node scripts/packageDeb.ts \
+            --input "discord-phoenix-$version-linux-x64" \
+            --version "$version" \
+            --output "assets/discord-phoenix_${version}_amd64.deb"
 
       - name: Copy the unchanged builds
         if: steps.versions.outputs.changed == 'true'
@@ -122,6 +126,7 @@ jobs:
           fi
           if [ "${{ steps.versions.outputs.linux_changed }}" = "false" ]; then
             gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern 'discord-phoenix-*-linux-x64.tar.gz' --dir assets
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern 'discord-phoenix_*_amd64.deb' --dir assets
           fi
 
       - name: Publish the release
@@ -138,7 +143,7 @@ jobs:
           if [ "${{ steps.versions.outputs.linux_changed }}" = "true" ]; then linux_state="new"; fi
           gh release create "${{ steps.versions.outputs.tag }}" assets/* \
             --title "Discord Phoenix $android / Linux $linux" \
-            --notes "Android $android ($android_state), Linux x64 $linux ($linux_state). Every release contains the newest build of both platforms."
+            --notes "Android $android ($android_state), Linux x64 $linux ($linux_state). Every release contains the newest build of both platforms; the Linux app ships as a tarball and a Debian package."
 
       - name: Nothing to release
         if: steps.versions.outputs.changed == 'false'
