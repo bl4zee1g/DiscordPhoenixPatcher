@@ -77,7 +77,10 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.latest.outputs.version }}"
+          # Obtainium watches GitHub's latest release for the Android APK, so a Linux
+          # release must never become the latest one.
           gh release create "linux-v$version" \
             "discord-phoenix-$version-linux-x64.tar.gz" \
             --title "Discord Phoenix Linux $version" \
-            --notes "Patched Discord Phoenix desktop build $version (Linux x64, extracted app directory)."
+            --notes "Patched Discord Phoenix desktop build $version (Linux x64, extracted app directory)." \
+            --latest=false
