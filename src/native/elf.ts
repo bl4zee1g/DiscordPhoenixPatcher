@@ -147,6 +147,53 @@ export function readElf(bytes: Bytes) {
     };
 }
 
+const arm64Nop = 0xd503201f;
+
+function isArm64Terminator(instruction: number) {
+    return (
+        (instruction & 0xfffffc1f) >>> 0 === 0xd65f0000 || // ret
+        instruction === 0xd65f0bff || // retaa
+        instruction === 0xd65f0fff || // retab
+        (instruction & 0xfffffc1f) >>> 0 === 0xd61f0000 || // br
+        (instruction & 0xfc000000) >>> 0 === 0x14000000 || // b
+        (instruction & 0xffe0001f) >>> 0 === 0xd4200000 || // brk
+        (instruction & 0xffff0000) >>> 0 === 0 // udf
+    );
+}
+
+function isArm64Prologue(instruction: number) {
+    return (
+        (instruction & 0xffc07fff) >>> 0 === 0xa9807bfd || // stp x29, x30, [sp, #-n]!
+        (instruction & 0xff8003ff) >>> 0 === 0xd10003ff || // sub sp, sp, #n
+        instruction === 0xd503233f || // paciasp
+        instruction === 0xd503237f || // pacibsp
+        instruction === 0xd503245f || // bti c
+        instruction === 0xd50324df // bti jc
+    );
+}
+
+// Walks back from an address to the nearest prologue that directly follows a terminator
+// (or alignment padding after one), without crossing another terminator.
+function arm64FunctionStart(code: MappedSection, lowest: number, address: number) {
+    const instructions = view(code.bytes);
+    const at = (target: number) => instructions.getUint32(target - code.address, true);
+    const floor = Math.max(lowest, address - 0x10000);
+    if ((address - code.address) % 4 !== 0) {
+        return undefined;
+    }
+    for (let cursor = address - 4; cursor >= floor; cursor -= 4) {
+        if (!isArm64Terminator(at(cursor))) {
+            continue;
+        }
+        let start = cursor + 4;
+        while (start < address && at(start) === arm64Nop) {
+            start += 4;
+        }
+        return start < address && isArm64Prologue(at(start)) ? start : undefined;
+    }
+    return undefined;
+}
+
 export function unwindFunctionLookup(elf: ReturnType<typeof readElf>, code: MappedSection) {
     const table = elf.section(".eh_frame_hdr");
     const entries = view(table.bytes);
@@ -199,8 +246,18 @@ export function unwindFunctionLookup(elf: ReturnType<typeof readElf>, code: Mapp
         if (index < 0) {
             throw new Error("Phoenix host experiment reference has no function boundary.");
         }
-        const start = startAt(index);
-        const end = endAt(index, start);
+        let start = startAt(index);
+        let end = endAt(index, start);
+        if (elf.machine === 0xb7 && reference.start >= end) {
+            // Some builds omit unwind records for whole stretches of code. Recover the
+            // containing ARM64 function from its prologue instead.
+            const limit = index + 1 < count ? Math.min(startAt(index + 1), codeEnd) : codeEnd;
+            const recovered = arm64FunctionStart(code, Math.max(end, code.address), reference.start);
+            if (recovered !== undefined && reference.end <= limit) {
+                start = recovered;
+                end = limit;
+            }
+        }
         if (start < code.address || end > codeEnd || reference.end > end || start + patchSize > end) {
             throw new Error("Phoenix host experiment reference is outside a patchable function.");
         }
