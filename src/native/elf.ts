@@ -1,5 +1,6 @@
 import { type Bytes, text, view } from "../shared/binary.ts";
 import type { CodeRange, MappedSection } from "./image.ts";
+import { arm64DirectBranchTarget } from "./references.ts";
 
 type LoadSegment = {
     offset: number;
@@ -147,6 +148,76 @@ export function readElf(bytes: Bytes) {
     };
 }
 
+const arm64Nop = 0xd503201f;
+
+function arm64CallTargetLookup(code: MappedSection) {
+    const instructions = view(code.bytes);
+    // One bit per instruction keeps the index small even for large Android libraries.
+    const targets = new Uint8Array(Math.ceil(instructions.byteLength / 32));
+    for (let offset = 0; offset <= instructions.byteLength - 4; offset += 4) {
+        const instruction = instructions.getUint32(offset, true);
+        if ((instruction & 0xfc000000) >>> 0 !== 0x94000000) {
+            continue;
+        }
+        const target = arm64DirectBranchTarget(instruction, offset);
+        if (target >= 0 && target < instructions.byteLength) {
+            const index = target / 4;
+            targets[index >>> 3] |= 1 << (index & 7);
+        }
+    }
+
+    return (address: number) => {
+        const index = (address - code.address) / 4;
+        return (targets[index >>> 3] & (1 << (index & 7))) !== 0;
+    };
+}
+
+function isArm64Terminator(instruction: number) {
+    return (
+        (instruction & 0xfffffc1f) >>> 0 === 0xd65f0000 || // ret
+        instruction === 0xd65f0bff || // retaa
+        instruction === 0xd65f0fff || // retab
+        (instruction & 0xfffffc1f) >>> 0 === 0xd61f0000 || // br
+        (instruction & 0xfffffbff) >>> 0 === 0xd61f0000 || // braaz / brabz
+        (instruction & 0xfc000000) >>> 0 === 0x14000000 || // b
+        (instruction & 0xffe0001f) >>> 0 === 0xd4200000 || // brk
+        (instruction & 0xffff0000) >>> 0 === 0 // udf
+    );
+}
+
+function isArm64Prologue(instruction: number) {
+    return (
+        (instruction & 0xffc07fff) >>> 0 === 0xa9807bfd || // stp x29, x30, [sp, #-n]!
+        (instruction & 0xff8003ff) >>> 0 === 0xd10003ff || // sub sp, sp, #n
+        instruction === 0xd503233f || // paciasp
+        instruction === 0xd503237f || // pacibsp
+        instruction === 0xd503245f || // bti c
+        instruction === 0xd50324df // bti jc
+    );
+}
+
+// Walks back from an address to the nearest prologue that directly follows a terminator
+// (or alignment padding after one), without crossing another terminator.
+function arm64FunctionStart(code: MappedSection, lowest: number, address: number) {
+    const instructions = view(code.bytes);
+    const at = (target: number) => instructions.getUint32(target - code.address, true);
+    const floor = Math.max(lowest, address - 0x10000);
+    if ((address - code.address) % 4 !== 0) {
+        return undefined;
+    }
+    for (let cursor = address - 4; cursor >= floor; cursor -= 4) {
+        if (!isArm64Terminator(at(cursor))) {
+            continue;
+        }
+        let start = cursor + 4;
+        while (start < address && at(start) === arm64Nop) {
+            start += 4;
+        }
+        return start < address && isArm64Prologue(at(start)) ? start : undefined;
+    }
+    return undefined;
+}
+
 function createUnwindReader(elf: ReturnType<typeof readElf>, code: MappedSection) {
     const table = elf.section(".eh_frame_hdr");
     const entries = view(table.bytes);
@@ -206,11 +277,25 @@ function createUnwindReader(elf: ReturnType<typeof readElf>, code: MappedSection
 }
 
 export function unwindFunctionLookup(elf: ReturnType<typeof readElf>, code: MappedSection) {
-    const { codeEnd, findEntry } = createUnwindReader(elf, code);
+    const { count, codeEnd, startAt, findEntry } = createUnwindReader(elf, code);
+    let isCallTarget: ((address: number) => boolean) | undefined;
     return (reference: CodeRange, patchSize = 0) => {
-        const { index, start, end } = findEntry(reference.start);
+        let { index, start, end } = findEntry(reference.start);
         if (index < 0) {
             throw new Error("Phoenix host experiment reference has no function boundary.");
+        }
+        if (elf.machine === 0xb7 && reference.start >= end) {
+            const limit = index + 1 < count ? Math.min(startAt(index + 1), codeEnd) : codeEnd;
+            const recovered = arm64FunctionStart(code, Math.max(end, code.address), reference.start);
+            if (recovered !== undefined && reference.end <= limit) {
+                // A shrink-wrapped prologue can follow an early return inside a function.
+                // Only trust it as an entry if a BL instruction calls it directly.
+                isCallTarget ??= arm64CallTargetLookup(code);
+                if (isCallTarget(recovered)) {
+                    start = recovered;
+                    end = limit;
+                }
+            }
         }
         if (start < code.address || end > codeEnd || reference.end > end || start + patchSize > end) {
             throw new Error("Phoenix host experiment reference is outside a patchable function.");
@@ -219,53 +304,8 @@ export function unwindFunctionLookup(elf: ReturnType<typeof readElf>, code: Mapp
     };
 }
 
-function isArm64Terminator(insn: number) {
-    return (
-        insn === 0xd65f03c0 || // RET
-        insn === 0xd65f0bff || // RETAA
-        insn === 0xd65f0fff || // RETAB
-        insn >>> 26 === 0x05 || // B
-        (insn & 0xfffffbff) >>> 0 === 0xd61f0000 || // BR / BRAAZ / BRABZ
-        (insn & 0xffe0001f) >>> 0 === 0xd4200000 || // BRK
-        insn === 0
-    );
-}
-
 function isArm64Padding(insn: number) {
     return insn === 0xd503201f || insn === 0;
-}
-
-function isArm64Prologue(insn: number) {
-    return (
-        (insn & 0xffc07fff) >>> 0 === 0xa9807bfd || // STP x29, x30, [sp, #-n]!
-        (insn & 0xff8003ff) >>> 0 === 0xd10003ff || // SUB sp, sp, #n
-        insn === 0xd503233f || // PACIASP
-        insn === 0xd503237f || // PACIBSP
-        insn === 0xd503245f || // BTI C
-        insn === 0xd50324df // BTI JC
-    );
-}
-
-// Walks back from an address to the nearest prologue that directly follows a terminator
-// (or alignment padding after one), without crossing another terminator.
-function arm64FunctionStart(code: MappedSection, lowest: number, address: number) {
-    const words = view(code.bytes);
-    const at = (target: number) => words.getUint32(target - code.address, true);
-    const floor = Math.max(lowest, address - 0x10000);
-    if ((address - code.address) % 4 !== 0) {
-        return undefined;
-    }
-    for (let cursor = address - 4; cursor >= floor; cursor -= 4) {
-        if (!isArm64Terminator(at(cursor))) {
-            continue;
-        }
-        let start = cursor + 4;
-        while (start < address && isArm64Padding(at(start))) {
-            start += 4;
-        }
-        return start < address && isArm64Prologue(at(start)) ? start : undefined;
-    }
-    return undefined;
 }
 
 function arm64Reaches(words: DataView, entryOffset: number, targetOffset: number, limitOffset: number) {
