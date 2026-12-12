@@ -19,6 +19,8 @@ export class MissingPhoenixHostExperimentError extends Error {
     }
 }
 
+export class MissingPhoenixHostGateError extends Error {}
+
 function experimentSlots(
     elf: Elf,
     rodata: MappedSection,
@@ -327,7 +329,9 @@ export function patchPhoenixHost(bytes: Bytes, abi: string) {
     const selected = shared.size ? shared : new Set(perExperiment.flatMap(set => [...set]));
 
     if (!selected.size) {
-        throw new Error(`No Phoenix host function references ${experiments.join(" or ")} for ${abi}.`);
+        throw new MissingPhoenixHostGateError(
+            `No Phoenix host function references ${experiments.join(" or ")} for ${abi}.`
+        );
     }
 
     // Rust returns Some(true) as 1 in the low byte of the return register.

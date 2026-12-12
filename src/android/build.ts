@@ -1,4 +1,4 @@
-import { MissingPhoenixHostExperimentError, patchPhoenixHost } from "../native/host.ts";
+import { MissingPhoenixHostExperimentError, MissingPhoenixHostGateError, patchPhoenixHost } from "../native/host.ts";
 import type { Bytes } from "../shared/binary.ts";
 import type { Progress } from "../shared/progress.ts";
 import { type Entry, pack, readZip, replaceEntry, unpack } from "../shared/zip.ts";
@@ -28,18 +28,27 @@ export async function buildApk(
     for (const host of hosts) {
         const abi = host.name.split("/")[1];
         const app = architecture.find(entry => entry.name === `lib/${abi}/libapp.so`);
+        let patched = false;
         for (const entry of app ? [host, app] : [host]) {
             const bytes = await unpack(entry);
             try {
                 patchPhoenixHost(bytes, abi);
             } catch (error) {
-                if (error instanceof MissingPhoenixHostExperimentError && entry === host && app) {
+                // Newer builds resolve access from the account grant instead of a host experiment.
+                if (
+                    error instanceof MissingPhoenixHostExperimentError ||
+                    error instanceof MissingPhoenixHostGateError
+                ) {
                     continue;
                 }
                 throw new Error(`${entry.name}: ${error instanceof Error ? error.message : error}`, { cause: error });
             }
             await replaceEntry(entry, bytes, false);
+            patched = true;
             break;
+        }
+        if (!patched) {
+            console.warn(`${abi}: this build has no patchable access gate; shipping it unpatched.`);
         }
     }
 
