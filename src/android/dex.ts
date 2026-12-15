@@ -73,17 +73,8 @@ export async function patchPhoenix(bytes: Bytes): Promise<boolean> {
         }
         const start = code + 16;
         const end = start + integer(code + 12) * 2;
-        const candidates: number[] = [];
-        let hasPhoenix = false;
         for (let pos = start; pos + 4 <= end; pos += 2) {
-            if (bytes[pos] !== 0x1a) {
-                continue;
-            }
-            const id = word(pos + 2);
-            if (id === phoenix) {
-                hasPhoenix = true;
-            }
-            if (id !== launchClient || pos + 20 >= end) {
+            if (bytes[pos] !== 0x1a || word(pos + 2) !== launchClient || pos + 20 >= end) {
                 continue;
             }
             const defaultReg = bytes[pos + 5];
@@ -100,11 +91,8 @@ export async function patchPhoenix(bytes: Bytes): Promise<boolean> {
                 method(word(pos + 16)) === "Ljava/lang/Object;->getClass" &&
                 bytes[pos + 20] !== 0x0c
             ) {
-                candidates.push(pos + 4);
+                matches.push(pos + 4);
             }
-        }
-        if (hasPhoenix) {
-            matches.push(...candidates);
         }
     }
     if (matches.length !== 1) {
