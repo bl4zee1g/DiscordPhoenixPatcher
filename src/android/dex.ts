@@ -63,7 +63,8 @@ export async function patchPhoenix(bytes: Bytes): Promise<boolean> {
         uleb();
         uleb();
     }
-    const matches: number[] = [];
+    const preferred: number[] = [];
+    const fallback: number[] = [];
     for (let i = 0; i < direct + virtual; i++) {
         uleb();
         uleb();
@@ -73,8 +74,17 @@ export async function patchPhoenix(bytes: Bytes): Promise<boolean> {
         }
         const start = code + 16;
         const end = start + integer(code + 12) * 2;
+        const candidates: number[] = [];
+        let hasPhoenix = false;
         for (let pos = start; pos + 4 <= end; pos += 2) {
-            if (bytes[pos] !== 0x1a || word(pos + 2) !== launchClient || pos + 20 >= end) {
+            if (bytes[pos] !== 0x1a) {
+                continue;
+            }
+            const id = word(pos + 2);
+            if (id === phoenix) {
+                hasPhoenix = true;
+            }
+            if (id !== launchClient || pos + 20 >= end) {
                 continue;
             }
             const defaultReg = bytes[pos + 5];
@@ -91,10 +101,16 @@ export async function patchPhoenix(bytes: Bytes): Promise<boolean> {
                 method(word(pos + 16)) === "Ljava/lang/Object;->getClass" &&
                 bytes[pos + 20] !== 0x0c
             ) {
-                matches.push(pos + 4);
+                candidates.push(pos + 4);
             }
         }
+        if (candidates.length) {
+            // Older alphas reference the "phoenix" string from the same method as the
+            // launch preference read; newer ones moved it elsewhere in the class.
+            (hasPhoenix ? preferred : fallback).push(...candidates);
+        }
     }
+    const matches = preferred.length ? preferred : fallback;
     if (matches.length !== 1) {
         throw new Error("This alpha's Phoenix launch preference is unsupported.");
     }
