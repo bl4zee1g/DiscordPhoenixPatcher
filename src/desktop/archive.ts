@@ -4,6 +4,7 @@ import type { Progress } from "../shared/progress.ts";
 import { compressFile, type Entry, pack, storeFile } from "../shared/zip.ts";
 import type { architectures, platforms } from "./download.ts";
 import { patchExperimentSettings } from "./experiments/settings.ts";
+import { patchBuildExpiry } from "./expiry.ts";
 
 const executables = {
     linux: ["bin/DiscordDevelopment", "bin/discord-phoenix"],
@@ -152,6 +153,12 @@ export async function* desktopFiles(
                 onProgress?.({ status: `Patching ${name}`, completed: start, total });
                 const bytes = await input.readBytes(size);
                 patchPhoenixHost(bytes, hostAbi[arch]);
+                try {
+                    patchBuildExpiry(bytes);
+                } catch (error) {
+                    const reason = error instanceof Error ? error.message : String(error);
+                    onWarning?.(`Could not disable build expiry in ${name}. ${reason}`);
+                }
                 if (experiments) {
                     onProgress?.({ status: "Patching Experiments settings…", completed: start, total });
                     try {
